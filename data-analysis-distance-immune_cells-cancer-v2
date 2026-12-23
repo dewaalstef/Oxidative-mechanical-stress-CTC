@@ -178,10 +178,7 @@ p_v2 <- ggplot(
     breaks = seq(0, y_max, by = 5),
     expand = expansion(mult = c(0, 0.05))
   ) +
-  
-  coord_cartesian(
-    ylim = c(0, y_max)
-  ) +
+ 
   
   # Labels
   scale_x_discrete(
@@ -196,7 +193,7 @@ p_v2 <- ggplot(
   
   labs(
     x = "Condition",
-    y = "Number of CD45+ cells within 20 µm of the cancer cell"
+    y = "Number of CD45+ cells within 20 µm of the tumour cell"
   ) +
   
   theme_classic() +
@@ -456,7 +453,7 @@ p_treatment <- ggplot(
   
   labs(
     x = "Treatment",
-    y = "Number of CD45+ cells within 20 µm of the cancer cell"
+    y = "Number of CD45+ cells within 20 µm of the tumour cell"
   ) +
   
   # Overall statistical-test label
@@ -519,4 +516,352 @@ cat(
   "\np-value:",
   overall_p_treatment,
   "\n"
+)
+
+
+
+
+# ---------------------------------------------------------------
+# ADD-ON: LOSS OF CYTOPLASM DISPLAYED
+# ---------------------------------------------------------------
+
+# ----------------------------------------------------------------
+# 11. Quantification of cytoplasmic loss in tumour cells
+# ----------------------------------------------------------------
+
+# Prepare one observation per tumour cell
+cytoplasm_data <- data_immune_cancer_distance %>%
+  filter(Dead %in% c(0, 1)) %>%
+  group_by(Mouse_id, img, Tumour_ROI, Treatment) %>%
+  summarise(
+    Dead = first(Dead),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Treatment = factor(
+      Treatment,
+      levels = c("control", "artesunate"),
+      labels = c("Control", "Artesunate")
+    ),
+    Dead = factor(
+      Dead,
+      levels = c(0, 1),
+      labels = c("Intact cytoplasm", "Loss of cytoplasm")
+    )
+  )
+
+
+# ----------------------------------------------------------------
+# 12. Calculate percentages per treatment group
+# ----------------------------------------------------------------
+
+cytoplasm_summary <- cytoplasm_data %>%
+  group_by(Treatment, Dead) %>%
+  summarise(
+    n = n(),
+    .groups = "drop"
+  ) %>%
+  group_by(Treatment) %>%
+  mutate(
+    percentage = n / sum(n) * 100
+  ) %>%
+  ungroup()
+
+
+# ----------------------------------------------------------------
+# 13. Define colours
+# ----------------------------------------------------------------
+
+cytoplasm_colours <- c(
+  "Intact cytoplasm" = "#EFEFEF",
+  "Loss of cytoplasm" = "#2a2a2a"
+)
+
+
+# ----------------------------------------------------------------
+# 14. Create 100% stacked bar graph
+# ----------------------------------------------------------------
+
+p_cytoplasm <- ggplot(
+  cytoplasm_summary,
+  aes(
+    x = Treatment,
+    y = percentage,
+    fill = Dead
+  )
+) +
+  
+  geom_col(
+    width = 0.7,
+    colour = "black",
+    linewidth = 0.4
+  ) +
+  
+  scale_fill_manual(
+    values = cytoplasm_colours,
+    drop = FALSE
+  ) +
+  
+  scale_y_continuous(
+    breaks = seq(0, 100, by = 20),
+    labels = function(x) paste0(x, "%"),
+    limits = c(0, 105),
+    expand = expansion(mult = c(0, 0))
+  ) +
+  
+  
+  labs(
+    x = "Treatment",
+    y = "Percentage of tumour cells"
+  ) +
+  
+  theme_classic() +
+  
+  theme(
+    text = element_text(size = 30),
+    
+    axis.title = element_text(size = 30),
+    
+    axis.text.x = element_text(
+      size = 30,
+      colour = "black"
+    ),
+    
+    axis.text.y = element_text(
+      size = 30,
+      colour = "black"
+    ),
+    
+    panel.grid.major.y = element_line(
+      colour = "grey85",
+      linewidth = 0.4
+    ),
+    
+    panel.grid.minor.y = element_blank(),
+    
+    legend.position = c(0.98, 0.98),
+    legend.justification = c("right", "top"),
+    
+    legend.background = element_rect(
+      fill = "white",
+      colour = "black",
+      linewidth = 0.4
+    ),
+    
+    legend.title = element_blank(),
+    legend.text = element_text(size = 20)
+  )
+
+
+# ----------------------------------------------------------------
+# 15. Display graph
+# ----------------------------------------------------------------
+
+p_cytoplasm
+
+
+# ----------------------------------------------------------------
+# 16. Inspect percentages and cell counts
+# ----------------------------------------------------------------
+
+print(cytoplasm_summary)
+
+
+
+# ----------------------------------------------------------------
+# 17. FOV-level relationship between cytoplasmic loss and CD45+ cells
+# ----------------------------------------------------------------
+
+# ----------------------------------------------------------------
+# 17.1 Calculate percentage of tumour cells with cytoplasmic loss
+#     per field of view
+# ----------------------------------------------------------------
+
+fov_cytoplasm <- cytoplasm_data %>%
+  group_by(Mouse_id, img, Treatment) %>%
+  summarise(
+    total_tumour_cells = n(),
+    
+    cells_with_loss = sum(
+      Dead == "Loss of cytoplasm",
+      na.rm = TRUE
+    ),
+    
+    percentage_loss = (
+      cells_with_loss / total_tumour_cells
+    ) * 100,
+    
+    .groups = "drop"
+  )
+
+
+# ----------------------------------------------------------------
+# 17.2 Calculate mean CD45+ cell count per field of view
+#     within 20 µm of tumour-cell nuclei
+# ----------------------------------------------------------------
+
+fov_CD45 <- nucleus_data %>%
+  filter(Distance == 20) %>%
+  filter(!is.na(Immune_cells)) %>%
+  distinct(
+    Mouse_id,
+    img,
+    Tumour_ROI,
+    .keep_all = TRUE
+  ) %>%
+  group_by(Mouse_id, img, Treatment) %>%
+  summarise(
+    mean_CD45 = mean(
+      Immune_cells,
+      na.rm = TRUE
+    ),
+    n_tumour_cells_CD45 = n(),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Treatment = recode(
+      as.character(Treatment),
+      "control" = "Control",
+      "artesunate" = "Artesunate"
+    )
+  )
+
+# ----------------------------------------------------------------
+# 17.3 Combine both measurements per field of view
+# ----------------------------------------------------------------
+
+fov_scatter_data <- fov_cytoplasm %>%
+  inner_join(
+    fov_CD45,
+    by = c("Mouse_id", "img", "Treatment")
+  )
+
+# Check whether the datasets successfully joined
+
+print(fov_cytoplasm)
+print(fov_CD45)
+print(fov_scatter_data)
+
+cat(
+  "\nNumber of fields of view in final dataset:",
+  nrow(fov_scatter_data),
+  "\n"
+)
+
+print(
+  fov_scatter_data %>%
+    count(Treatment)
+)
+
+# Check data
+nrow(fov_scatter_data)
+
+# ----------------------------------------------------------------
+# 17.4 Define colours
+# ----------------------------------------------------------------
+
+treatment_colours <- c(
+  "Control" = "#F9918A",
+  "Artesunate" = "#08BC3E"
+)
+
+
+# ----------------------------------------------------------------
+# 17.5 Create scatter plot with separate regression lines
+# ----------------------------------------------------------------
+
+p_fov_scatter <- ggplot(
+  fov_scatter_data,
+  aes(
+    x = percentage_loss,
+    y = mean_CD45,
+    colour = Treatment
+  )
+) +
+  
+  # Individual fields of view
+  geom_point(
+    size = 5.5,
+    alpha = 0.85
+  ) +
+  
+  # Separate linear regression for each treatment
+  # geom_smooth(
+  #   aes(group = Treatment),
+  #   method = "lm",
+  #   formula = y ~ x,
+  #   se = FALSE,
+  #   linewidth = 1.2
+  # ) +
+  
+  # Treatment-specific colours
+  scale_colour_manual(
+    values = treatment_colours
+  ) +
+  
+  # Axis labels
+  labs(
+    x = "Tumour cells with cytoplasmic loss (%)",
+    y = "Mean number of CD45+ cells within 20 µm",
+    colour = "Treatment"
+  ) +
+  
+  theme_classic() +
+  
+  theme(
+    text = element_text(size = 30),
+    
+    axis.title = element_text(size = 26),
+    
+    axis.text.x = element_text(
+      size = 30,
+      colour = "black"
+    ),
+    
+    axis.text.y = element_text(
+      size = 30,
+      colour = "black"
+    ),
+    
+    panel.grid.major.y = element_line(
+      colour = "grey85",
+      linewidth = 0.4
+    ),
+    
+    panel.grid.minor.y = element_blank(),
+    
+    legend.position = c(0.98, 0.98),
+    legend.justification = c("right", "top"),
+    
+    legend.background = element_rect(
+      fill = "white",
+      colour = "black",
+      linewidth = 0.4
+    ),
+    
+    legend.title = element_blank(),
+    legend.text = element_text(size = 20)
+  )
+
+
+# ----------------------------------------------------------------
+# 17.6 Display graph
+# ----------------------------------------------------------------
+
+p_fov_scatter
+
+
+# ----------------------------------------------------------------
+# 17.7 Inspect FOV-level data
+# ----------------------------------------------------------------
+
+print(fov_scatter_data)
+
+cat(
+  "\nNumber of fields of view per treatment:\n"
+)
+
+print(
+  fov_scatter_data %>%
+    count(Treatment)
 )
